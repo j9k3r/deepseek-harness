@@ -144,8 +144,14 @@ export interface WorkspaceVirtualFolder {
   readonly openSettings: () => void
 }
 
+export interface WorkspaceVirtualFolderCreateAction {
+  readonly label: string
+  readonly run: () => void
+}
+
 export interface WorkspaceVirtualFoldersOwnerProps {
   readonly setFolders: (folders: readonly WorkspaceVirtualFolder[]) => void
+  readonly setCreateAction: (action: WorkspaceVirtualFolderCreateAction | null) => void
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

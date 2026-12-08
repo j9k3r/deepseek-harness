@@ -31,7 +31,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type { WorkspaceBrowserProps, WorkspaceVirtualFolder } from '../contract/slots.ts'
+import type { WorkspaceBrowserProps, WorkspaceVirtualFolder, WorkspaceVirtualFolderCreateAction } from '../contract/slots.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
@@ -944,6 +944,8 @@ export function WorkspaceBrowser({
   t,
 }: WorkspaceBrowserProps) {
   const [virtualFolders, setVirtualFolders] = useState<readonly WorkspaceVirtualFolder[]>([])
+  const [createVirtualFolder, setCreateVirtualFolder] = useState<WorkspaceVirtualFolderCreateAction | null>(null)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
   const home = useHostInfo(info => info.home)
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
@@ -1237,7 +1239,7 @@ export function WorkspaceBrowser({
   }
   return (
     <div className={clsx(css.root, !wide && css.rail)}>
-      {renderSlot('sidebar.workspaces.virtualFolders', { setFolders: setVirtualFolders })}
+      {renderSlot('sidebar.workspaces.virtualFolders', { setFolders: setVirtualFolders, setCreateAction: setCreateVirtualFolder })}
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
@@ -1313,10 +1315,35 @@ export function WorkspaceBrowser({
               t={t}
             />
           )}
-          {/* Adding is the button's one action, so a composition with no
-              picking affordance has nothing to offer here: the region hides the
-              button rather than leaving a dead one in the header. */}
-          {directoryFlowAvailable && (
+          {createVirtualFolder !== null ? (
+            <Menu
+              open={addMenuOpen}
+              onClose={() => { setAddMenuOpen(false) }}
+              items={[
+                ...(directoryFlowAvailable ? [{ id: 'workspace', label: t('workspace.add'), icon: <IconFolderCloseRegular /> }] : []),
+                { id: 'virtual-folder', label: createVirtualFolder.label, icon: <IconWorkspaceTreeOutlineRegular /> },
+              ]}
+              onSelect={id => {
+                setAddMenuOpen(false)
+                if (id === 'workspace') requestAddWorkspace()
+                if (id === 'virtual-folder') {
+                  if (groupBy === 'flat') actions.setGroupBy('workspace')
+                  createVirtualFolder.run()
+                }
+              }}
+              align="end"
+              dense
+              portal
+              anchor={(
+                <Tooltip label={t('workspace.add')} side="bottom" delayMs={500} portal>
+                  <button ref={wsPlusRef} type="button" className={css.iconButton} aria-label={t('workspace.add')}
+                    aria-haspopup="menu" aria-expanded={addMenuOpen} onClick={() => { setAddMenuOpen(open => !open) }}>
+                    <IconProjectAddOutlineRegular size={wide ? 16 : 18} />
+                  </button>
+                </Tooltip>
+              )}
+            />
+          ) : directoryFlowAvailable && (
             <Tooltip label={t('workspace.add')} shortcutKeys={addShortcut?.keys} side="bottom" delayMs={500} portal>
               <button
                 ref={wsPlusRef}
