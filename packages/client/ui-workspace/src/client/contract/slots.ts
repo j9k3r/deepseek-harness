@@ -135,10 +135,24 @@ export interface SessionRowTrailingOwnerProps {
   readonly sessionId: SessionId
 }
 
+/** A display-only parent supplied by a Workspace grouping plugin. */
+export interface WorkspaceVirtualFolder {
+  readonly id: string
+  readonly title: string
+  readonly workspaceIds: readonly string[]
+  readonly settingsLabel: string
+  readonly openSettings: () => void
+}
+
+export interface WorkspaceVirtualFoldersOwnerProps {
+  readonly setFolders: (folders: readonly WorkspaceVirtualFolder[]) => void
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
     'conversation.hero.workspace.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
+    'sidebar.workspaces.virtualFolders': { kind: 'single'; scope: 'root'; owner: WorkspaceVirtualFoldersOwnerProps }
     /** Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
     'sidebar.workspaces.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
     /**
@@ -526,6 +540,7 @@ export type WorkspaceBrowserProps =
   PropsRuntime<'sidebar.workspaces'>
   & PropsRenderFactories
   & PropsRenderSlots<
+    | 'sidebar.workspaces.virtualFolders'
     | 'sidebar.workspaces.directoryFlow'
     | 'sidebar.workspaces.session.row.action'
     | 'sidebar.session.row.trailing'

@@ -31,7 +31,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type { WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { WorkspaceBrowserProps, WorkspaceVirtualFolder } from '../contract/slots.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
@@ -276,6 +276,7 @@ type SessionTreeProps = Pick<
   animationResetKey: string
   /** Nest Workspaces under their nearest registered ancestors. */
   nestWorkspaces: boolean
+  virtualFolders: readonly WorkspaceVirtualFolder[]
   /** Explicit persisted group expansion, including descendants in tree mode. */
   groupExpansion: Readonly<Record<string, boolean>>
   /** Persist one Workspace group's expansion. */
@@ -318,7 +319,7 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   insertWorkspaceBefore,
-  nestWorkspaces, groupExpansion, setGroupExpanded,
+  nestWorkspaces, virtualFolders, groupExpansion, setGroupExpanded,
   setSessionOrder, home, t,
   revealSessionId, onSessionRevealed, shortcuts,
 }: SessionTreeProps) {
@@ -348,15 +349,20 @@ function SessionTree({
     if (current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
   }, [current, currentGroup, setGroupExpanded, groupExpansion])
+  const virtualByKey = useMemo(() => new Map(virtualFolders.map(folder => [`virtual:${folder.id}`, folder])), [virtualFolders])
   const parents = useMemo(() => {
-    if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
     const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
     const paths = [...keysByPath.keys()]
-    return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
-      const path = owningParentFolder(workspace.path, paths)
-      return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
-    }))
-  }, [nestWorkspaces, workspaces])
+    const displayParents = new Map<string, string | undefined>()
+    for (const workspace of workspaces) {
+      const parentPath = nestWorkspaces ? owningParentFolder(workspace.path, paths) : undefined
+      displayParents.set(workspace.workspaceId, parentPath === undefined ? undefined : keysByPath.get(parentPath))
+    }
+    for (const [folderKey, folder] of virtualByKey) {
+      for (const workspaceId of folder.workspaceIds) if (displayParents.has(workspaceId)) displayParents.set(workspaceId, folderKey)
+    }
+    return displayParents
+  }, [nestWorkspaces, virtualByKey, workspaces])
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -369,15 +375,26 @@ function SessionTree({
     return [...workspaces.map(workspace => workspace.workspaceId), UNGROUPED_KEY]
       .filter(key => groupExpansion[key] ?? ancestorKeys.has(key))
   }, [groupExpansion, parents, workspaces])
-  const groups = useMemo(
-    () => deriveGroups(list, workspaces, rowState, statuses, {
+  const groups = useMemo(() => {
+    const workspaceGroups = deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
-    }),
-    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
-  )
+    })
+    const folders: GroupNode[] = [...virtualByKey].filter(([key]) =>
+      rowState.archivedFilter !== 'only' || workspaceGroups.some(group => {
+        for (let owner = parents.get(group.key); owner !== undefined; owner = parents.get(owner)) {
+          if (owner === key) return true
+        }
+        return false
+      }),
+    ).map(([key, folder]) => ({
+      key, label: folder.title, workspaceId: undefined, cwd: undefined, createdAt: undefined,
+      sessionCount: 0, expanded: groupExpansion[key] ?? true, containsCurrent: false, sessions: [],
+    }))
+    return [...folders, ...workspaceGroups]
+  }, [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, virtualByKey, parents, groupExpansion])
   useEffect(() => {
-    for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
+    for (let key: string | undefined = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
         setGroupExpanded(key, true)
       }
@@ -517,6 +534,7 @@ function SessionTree({
     // (WorkspaceBrowser.module.css).
       <div
         key={group.key}
+        data-virtual-folder={virtualByKey.get(group.key)?.id}
         style={{ '--dsh-workspace-indent': `${depth * 12}px` } as CSSProperties}
         className={clsx(
           css.groupSection,
@@ -554,6 +572,7 @@ function SessionTree({
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
+          virtualFolder={virtualByKey.get(group.key)}
           renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
           useWorkspaceAccess={useWorkspaceAccess}
           containsCurrentDescendant={currentAncestors.has(group.key)}
@@ -924,6 +943,7 @@ export function WorkspaceBrowser({
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   t,
 }: WorkspaceBrowserProps) {
+  const [virtualFolders, setVirtualFolders] = useState<readonly WorkspaceVirtualFolder[]>([])
   const home = useHostInfo(info => info.home)
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
@@ -1217,6 +1237,7 @@ export function WorkspaceBrowser({
   }
   return (
     <div className={clsx(css.root, !wide && css.rail)}>
+      {renderSlot('sidebar.workspaces.virtualFolders', { setFolders: setVirtualFolders })}
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
@@ -1410,6 +1431,7 @@ export function WorkspaceBrowser({
                 ungroupedSessionIds={orderedUngroupedSessionIds}
                 workspaceReady={workspaceReady}
                 nestWorkspaces={groupBy === 'workspace-tree'}
+                virtualFolders={virtualFolders}
                 animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}
                 groupExpansion={groupExpansion}
                 setGroupExpanded={actions.setGroupExpanded}
